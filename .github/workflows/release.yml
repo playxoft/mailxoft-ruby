@@ -1,0 +1,47 @@
+# Publishes to RubyGems when a tag like v0.1.0 is pushed.
+# It does nothing until the RUBYGEMS_API_KEY secret is added to the repository.
+# Only the two steps at the end can read that secret.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+      - name: Check that the tag matches the gem version
+        run: |
+          version=$(ruby -Ilib -e 'require "mailxoft/version"; print Mailxoft::VERSION')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME does not match the gem version $version."
+            exit 1
+          fi
+      - name: Run the tests
+        run: bundle exec rake test
+      - name: Build
+        run: gem build mailxoft.gemspec
+      - name: Check for the RubyGems key
+        id: key
+        env:
+          RUBYGEMS_API_KEY: ${{ secrets.RUBYGEMS_API_KEY }}
+        run: |
+          if [ -n "$RUBYGEMS_API_KEY" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Add the RUBYGEMS_API_KEY secret to publish to RubyGems."
+          fi
+      - name: Publish to RubyGems
+        if: steps.key.outputs.present == 'true'
+        env:
+          GEM_HOST_API_KEY: ${{ secrets.RUBYGEMS_API_KEY }}
+        run: gem push "mailxoft-${GITHUB_REF_NAME#v}.gem"
